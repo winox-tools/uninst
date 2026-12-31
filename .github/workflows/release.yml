@@ -1,0 +1,57 @@
+name: release
+
+on:
+  pull_request:
+  push:
+    tags: ['v*', '!v0.1.0']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo test --locked --release --target x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Package CLI
+        shell: pwsh
+        run: |
+          $assetDirectory = New-Item -ItemType Directory -Path dist
+          $bundle = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "uninst-winox")
+          $exe = "target/x86_64-pc-windows-msvc/release/uninst.exe"
+          Copy-Item $exe, README.md, LICENSE -Destination $bundle.FullName
+          $cliArchive = Join-Path $assetDirectory.FullName "uninst-x86_64-pc-windows.zip"
+          Compress-Archive -Path "$($bundle.FullName)/*" -DestinationPath $cliArchive
+
+          Get-ChildItem -LiteralPath $assetDirectory.FullName -File | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Out-File -Encoding ascii "$($_.FullName).sha256"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uninst-windows-x64
+          path: dist/*
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uninst-windows-x64
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $assets = (Get-ChildItem dist -File).FullName
+          gh release create $env:RELEASE_TAG @assets --repo $env:GITHUB_REPOSITORY --verify-tag --latest=false --generate-notes
