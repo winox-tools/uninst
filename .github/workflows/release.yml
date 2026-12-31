@@ -1,0 +1,48 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo test --locked --release --target x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package CLI
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP "uninst-cli"
+          New-Item -ItemType Directory -Path $bundle | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/uninst.exe, README.md, LICENSE -Destination $bundle
+          $asset = "uninst-x86_64-pc-windows.zip"
+          Compress-Archive -Path "$bundle/*" -DestinationPath $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
+
+      - name: Package Winox module
+        shell: pwsh
+        run: |
+          $hostArchive = Join-Path $env:RUNNER_TEMP "winox-gui-x64.zip"
+          Invoke-WebRequest -Uri "https://github.com/winox-tools/winox-gui/releases/download/v0.1.0/winox-gui-x64.zip" -OutFile $hostArchive
+          $bundle = Join-Path $env:RUNNER_TEMP "uninst-winox"
+          Expand-Archive -LiteralPath $hostArchive -DestinationPath $bundle
+          Copy-Item target/x86_64-pc-windows-msvc/release/uninst.exe, README.md, LICENSE -Destination $bundle
+          Set-Content -LiteralPath (Join-Path $bundle "module.txt") -Value "uninst" -Encoding ascii
+          $asset = "uninst-x86_64-pc-windows-winox.zip"
+          Compress-Archive -Path "$bundle/*" -DestinationPath $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:RELEASE_TAG uninst-x86_64-pc-windows.zip uninst-x86_64-pc-windows.zip.sha256 uninst-x86_64-pc-windows-winox.zip uninst-x86_64-pc-windows-winox.zip.sha256 --verify-tag --generate-notes
