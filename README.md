@@ -18,11 +18,12 @@ The binary is `target\release\uninst.exe`.
 
 ## Winox GUI
 
-Download the `-winox.zip` asset from a release that includes it, extract the
-entire archive, and run `install.cmd`. If Windows has blocked the downloaded
-archive, unblock the official ZIP in its properties before extracting it.
-Open **Winox** from the Start menu and click **Обновить список** if Winox
-was already open. Use **Удалить модуль** to remove the managed copy of uninst.
+Download and run `uninst-x86_64-pc-windows-setup.exe` from a release that includes it.
+Setup installs uninst as a module in the shared, per-user Winox installation.
+Open **Winox** from the Start menu. If it is already open, click **Обновить список**
+(Refresh). Use **Удалить модуль** (Remove module) to remove uninst from Winox.
+
+The `.zip` release asset contains the standalone CLI.
 
 ## Usage
 

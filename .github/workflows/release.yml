@@ -1,11 +1,12 @@
 name: release
 
 on:
+  pull_request:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -15,34 +16,78 @@ jobs:
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo test --locked --release --target x86_64-pc-windows-msvc
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
-      - name: Package CLI
-        shell: pwsh
-        run: |
-          $bundle = Join-Path $env:RUNNER_TEMP "uninst-cli"
-          New-Item -ItemType Directory -Path $bundle | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/uninst.exe, README.md, LICENSE -Destination $bundle
-          $asset = "uninst-x86_64-pc-windows.zip"
-          Compress-Archive -Path "$bundle/*" -DestinationPath $asset
-          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
 
-      - name: Package Winox module
+      - name: Package CLI and Winox installer
         shell: pwsh
         run: |
+          $assetDirectory = New-Item -ItemType Directory -Path dist
+          $bundle = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "uninst-winox")
+          $exe = "target/x86_64-pc-windows-msvc/release/uninst.exe"
+          Copy-Item $exe, README.md, LICENSE -Destination $bundle.FullName
+          $cliArchive = Join-Path $assetDirectory.FullName "uninst-x86_64-pc-windows.zip"
+          Compress-Archive -Path "$($bundle.FullName)/*" -DestinationPath $cliArchive
+
           $hostArchive = Join-Path $env:RUNNER_TEMP "winox-gui-x64.zip"
+          $hostFiles = Join-Path $env:RUNNER_TEMP "winox-host"
           Invoke-WebRequest -Uri "https://github.com/winox-tools/winox-gui/releases/download/v0.1.1/winox-gui-x64.zip" -OutFile $hostArchive
-          $bundle = Join-Path $env:RUNNER_TEMP "uninst-winox"
-          Expand-Archive -LiteralPath $hostArchive -DestinationPath $bundle
-          Copy-Item target/x86_64-pc-windows-msvc/release/uninst.exe, README.md, LICENSE -Destination $bundle
-          Set-Content -LiteralPath (Join-Path $bundle "module.txt") -Value "uninst" -Encoding ascii
-          $asset = "uninst-x86_64-pc-windows-winox.zip"
-          Compress-Archive -Path "$bundle/*" -DestinationPath $asset
-          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $asset" | Out-File -Encoding ascii "$asset.sha256"
+          Expand-Archive -LiteralPath $hostArchive -DestinationPath $hostFiles
+          Copy-Item (Join-Path $hostFiles "winox-gui.exe") -Destination $bundle.FullName
 
+          $template = Join-Path $env:RUNNER_TEMP "winox-module.iss"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/winox-tools/winox-gui/44303f666c4a6c3b91ce2e651c0aea3d4b07d7eb/packaging/module.iss" -OutFile $template
+
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --version=6.4.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          }
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & $compiler "/DModuleId=uninst" "/DModuleVersion=$version" "/DPayloadDir=$($bundle.FullName)" "/O$($assetDirectory.FullName)" $template
+          if ($LASTEXITCODE -ne 0) { throw "Winox installer build failed." }
+
+          Get-ChildItem -LiteralPath $assetDirectory.FullName -File | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Out-File -Encoding ascii "$($_.FullName).sha256"
+          }
+
+      - name: Test Winox installer
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path dist/uninst-x86_64-pc-windows-setup.exe).Path
+          $process = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Setup exited with code $($process.ExitCode)." }
+          $root = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "Winox"
+          $hostExe = Join-Path $root "winox-gui.exe"
+          $moduleExe = Join-Path $root "modules/uninst/uninst.exe"
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Winox.lnk"
+          foreach ($file in @($hostExe, $moduleExe, $shortcut)) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Setup did not install $file." }
+          }
+          $process = Start-Process $hostExe -ArgumentList "--check-launch" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Winox exited with code $($process.ExitCode)." }
+          & $moduleExe --help
+          if ($LASTEXITCODE -ne 0) { throw "The installed module did not start." }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uninst-windows-x64
+          path: dist/*
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uninst-windows-x64
+          path: dist
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create $env:RELEASE_TAG uninst-x86_64-pc-windows.zip uninst-x86_64-pc-windows.zip.sha256 uninst-x86_64-pc-windows-winox.zip uninst-x86_64-pc-windows-winox.zip.sha256 --verify-tag --generate-notes
+          $assets = (Get-ChildItem dist -File).FullName
+          gh release create $env:RELEASE_TAG @assets --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
