@@ -267,6 +267,22 @@ const SKIP_ROOT_DIRS: &[&str] = &[
     "downloads",
 ];
 
+pub fn app_data_roots(d: &crate::util::Dirs) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(local) = &d.local {
+        roots.push(local.clone());
+        roots.push(local.join("Programs"));
+        roots.push(local.join("Packages"));
+    }
+    roots.extend([&d.roaming, &d.local_low, &d.programdata, &d.pf, &d.pf86].into_iter().flatten().cloned());
+    roots
+}
+
+pub fn is_app_directory(name: &str) -> bool {
+    let name = norm(name);
+    !name.is_empty() && !SKIP_ROOT_DIRS.contains(&name.as_str())
+}
+
 fn scan_dirs(t: &Target, post: bool, guards: &Guards, items: &mut Vec<Item>) {
     let d = system_dirs();
     let mut seen: HashSet<String> = HashSet::new();
@@ -344,29 +360,7 @@ fn scan_dirs(t: &Target, post: bool, guards: &Guards, items: &mut Vec<Item>) {
         );
     }
 
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(p) = &d.local {
-        roots.push(p.clone());
-        roots.push(p.join("Programs"));
-        roots.push(p.join("Packages"));
-    }
-    if let Some(p) = &d.roaming {
-        roots.push(p.clone());
-    }
-    if let Some(p) = &d.local_low {
-        roots.push(p.clone());
-    }
-    if let Some(p) = &d.programdata {
-        roots.push(p.clone());
-    }
-    if let Some(p) = &d.pf {
-        roots.push(p.clone());
-    }
-    if let Some(p) = &d.pf86 {
-        roots.push(p.clone());
-    }
-
-    for root in roots {
+    for root in app_data_roots(&d) {
         let Ok(rd) = fs::read_dir(&root) else { continue };
         for e in rd.flatten() {
             let Ok(ft) = e.file_type() else { continue };
@@ -374,8 +368,7 @@ fn scan_dirs(t: &Target, post: bool, guards: &Guards, items: &mut Vec<Item>) {
                 continue;
             }
             let name = e.file_name().to_string_lossy().to_string();
-            let n = norm(&name);
-            if n.is_empty() || SKIP_ROOT_DIRS.contains(&n.as_str()) {
+            if !is_app_directory(&name) {
                 continue;
             }
             if let Some((conf, reason)) = match_name(&name, t) {

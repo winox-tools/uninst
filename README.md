@@ -22,7 +22,7 @@ The binary is `target\release\uninst.exe`.
 # installed applications (119 entries on the author's machine, same as Uninstall Tool)
 uninst.exe list
 
-# real folder sizes, cached for 24 hours
+# install folders and associated data, cached for 24 hours
 uninst.exe list --sizes
 uninst.exe list --sizes --refresh-sizes --search chrome
 
@@ -48,7 +48,7 @@ uninst.exe orphans --min-size 100MB
 
 | Command | Description |
 |---|---|
-| `list` | Registry uninstall entries (`DisplayName` present, `SystemComponent=1` excluded). `--system` includes system components, `--sizes` computes real folder sizes, `--search` filters by name, publisher, location or key |
+| `list` | Registry uninstall entries (`DisplayName` present, `SystemComponent=1` excluded). `--system` includes system components, `--sizes` measures install folders and associated data, `--search` filters by name, publisher, location or key |
 | `scan <app>`, `scan --path <DIR> [--name N]` | Leftover scan for an installed app or a path of an already removed one. Saves a session |
 | `clean <session>` | Moves selected items to quarantine and exports registry keys before deleting them. `--all` takes every removable item, `--items` takes explicit ids, `--min-confidence` filters, `--permanent` deletes without quarantine |
 | `restore <session>` | Restores files, registry keys and registry values from quarantine |
@@ -56,6 +56,8 @@ uninst.exe orphans --min-size 100MB
 | `orphans` | Advisory list of folders in `AppData`/`ProgramData` not matching any installed app (`--program-files` adds `Program Files`) |
 
 Every command accepts `--json`.
+
+With `list --sizes --json`, `size_paths` lists the paths included in each measured total. The measurement looks for app-specific data in AppData, ProgramData, Program Files, Downloads, Documents, Saved Games, Desktop, and Start Menu. Associated paths require an unambiguous app name match, and nested paths are counted once. Registry entries and services have no attributed file size.
 
 ## How scanning works
 

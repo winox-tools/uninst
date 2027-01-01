@@ -1,12 +1,10 @@
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
 use crate::registry::{self, clean_install_location};
-use crate::util::{dir_size, now_unix, split_command_line, state_dir};
+use crate::sizes::SizedPath;
+use crate::util::split_command_line;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Conf {
@@ -54,6 +52,8 @@ pub struct App {
     pub size_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub size_paths: Vec<SizedPath>,
 }
 
 pub fn from_raw(r: registry::ArpRaw) -> App {
@@ -86,6 +86,7 @@ pub fn from_raw(r: registry::ArpRaw) -> App {
         msi_product_code,
         size_bytes: None,
         size_source: None,
+        size_paths: Vec::new(),
     }
 }
 
@@ -413,29 +414,6 @@ pub fn match_name(cand: &str, t: &Target) -> Option<(Conf, String)> {
     None
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-struct CacheEntry {
-    size: u64,
-    files: u64,
-    ts: u64,
-}
-
-fn load_cache() -> HashMap<String, CacheEntry> {
-    let path = state_dir().join("sizes.json");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_cache(cache: &HashMap<String, CacheEntry>) {
-    let dir = state_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(s) = serde_json::to_string_pretty(cache) {
-        let _ = std::fs::write(dir.join("sizes.json"), s);
-    }
-}
-
 fn exe_dir_from_icon(s: &str) -> Option<String> {
     let mut t = s.trim().trim_matches('"').to_string();
     if let Some(pos) = t.rfind(',') {
@@ -484,80 +462,4 @@ pub fn size_folder(app: &App) -> Option<String> {
         }
     }
     None
-}
-
-pub fn apply_sizes(apps: &mut [App], refresh: bool) {
-    let ttl = 86_400u64;
-    let now = now_unix();
-    let mut cache = load_cache();
-    let mut tasks: Vec<(usize, String)> = Vec::new();
-    let mut pending: Vec<usize> = Vec::new();
-    for (i, app) in apps.iter_mut().enumerate() {
-        let folder = size_folder(app);
-        match folder {
-            Some(dir) => {
-                let key = dir.to_lowercase();
-                if !refresh {
-                    if let Some(e) = cache.get(&key) {
-                        if now.saturating_sub(e.ts) < ttl {
-                            app.size_bytes = Some(e.size);
-                            app.size_source = Some("folder".to_string());
-                            continue;
-                        }
-                    }
-                }
-                pending.push(i);
-                tasks.push((i, dir));
-            }
-            None => {
-                if app.estimated_kb > 0 {
-                    app.size_bytes = Some(app.estimated_kb * 1024);
-                    app.size_source = Some("registry_estimated".to_string());
-                }
-            }
-        }
-    }
-    if !tasks.is_empty() {
-        let results: Mutex<Vec<(usize, u64, u64)>> = Mutex::new(Vec::new());
-        let next = AtomicUsize::new(0);
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .min(8)
-            .min(tasks.len());
-        let tasks_ref = &tasks;
-        let results_ref = &results;
-        let next_ref = &next;
-        std::thread::scope(|s| {
-            for _ in 0..workers {
-                s.spawn(move || loop {
-                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if idx >= tasks_ref.len() {
-                        break;
-                    }
-                    let (app_idx, ref dir) = tasks_ref[idx];
-                    let (size, files) = dir_size(Path::new(dir));
-                    results_ref.lock().unwrap().push((app_idx, size, files));
-                });
-            }
-        });
-        let results = results.into_inner().unwrap();
-        let mut computed: HashMap<usize, (u64, u64)> = HashMap::new();
-        for (idx, size, files) in results {
-            computed.insert(idx, (size, files));
-        }
-        for idx in pending {
-            if let Some((size, files)) = computed.get(&idx) {
-                apps[idx].size_bytes = Some(*size);
-                apps[idx].size_source = Some("folder".to_string());
-                if let Some(folder) = size_folder(&apps[idx]) {
-                    cache.insert(folder.to_lowercase(), CacheEntry { size: *size, files: *files, ts: now });
-                }
-            } else if apps[idx].estimated_kb > 0 {
-                apps[idx].size_bytes = Some(apps[idx].estimated_kb * 1024);
-                apps[idx].size_source = Some("registry_estimated".to_string());
-            }
-        }
-        save_cache(&cache);
-    }
 }

@@ -3,16 +3,17 @@ mod orphans;
 mod registry;
 mod scan;
 mod session;
+mod sizes;
 mod uninstall;
 mod util;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
-use apps::{apply_sizes, find_app, list_apps, target_from_app, target_from_name, Conf};
+use apps::{find_app, list_apps, target_from_app, target_from_name, Conf};
 use scan::{scan, Item, ScanMode};
 use session::{clean, new_session_id, restore, save_session, CleanError, Session};
 use util::{human_size, iso_from_unix, now_unix, parse_size};
@@ -35,7 +36,7 @@ enum Command {
         /// Include system components (SystemComponent=1)
         #[arg(long)]
         system: bool,
-        /// Compute real folder sizes (cached for 24h)
+        /// Measure install folders and associated files and data directories (cached for 24h)
         #[arg(long)]
         sizes: bool,
         /// Ignore the cached folder sizes
@@ -89,6 +90,9 @@ enum Command {
         /// Print JSON
         #[arg(long)]
         json: bool,
+        /// Write the JSON cleanup report to a new file
+        #[arg(long, requires = "json")]
+        output: Option<PathBuf>,
     },
     /// Restore a cleaned session from quarantine
     Restore {
@@ -259,18 +263,19 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             json,
         } => {
             let mut list = list_apps(system);
-            if let Some(q) = &search {
-                let ql = q.to_lowercase();
-                list.retain(|a| {
-                    a.name.to_lowercase().contains(&ql)
-                        || a.publisher.to_lowercase().contains(&ql)
-                        || a.install_location.to_lowercase().contains(&ql)
-                        || a.registry_key.to_lowercase().contains(&ql)
-                });
-            }
+            let query = search.as_ref().map(|q| q.to_lowercase());
+            let matches = |a: &apps::App| {
+                query.as_ref().is_none_or(|ql| {
+                    a.name.to_lowercase().contains(ql.as_str())
+                        || a.publisher.to_lowercase().contains(ql.as_str())
+                        || a.install_location.to_lowercase().contains(ql.as_str())
+                        || a.registry_key.to_lowercase().contains(ql.as_str())
+                })
+            };
             if sizes {
-                apply_sizes(&mut list, refresh_sizes);
+                sizes::apply_sizes(&mut list, refresh_sizes, matches);
             }
+            list.retain(matches);
             if json {
                 print_json(&ListOutput {
                     count: list.len(),
@@ -380,6 +385,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             permanent,
             yes,
             json,
+            output,
         } => {
             let min = Conf::parse(&min_confidence).ok_or_else(|| {
                 format!(
@@ -387,9 +393,15 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                     min_confidence
                 )
             })?;
+            let output_file = output.as_ref().map(|path| {
+                std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+                    .map_err(|error| format!("cannot create report {}: {error}", path.display()))
+            }).transpose()?;
             match clean(&session, items, all, min, yes, permanent) {
                 Ok(rep) => {
-                    if json {
+                    if let Some(file) = output_file {
+                        serde_json::to_writer_pretty(file, &rep).map_err(|error| error.to_string())?;
+                    } else if json {
                         print_json(&rep)?;
                     } else {
                         let rows: Vec<Vec<String>> = rep
