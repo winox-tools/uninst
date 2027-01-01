@@ -16,6 +16,12 @@ cargo build --release
 
 The binary is `target\release\uninst.exe`.
 
+## Winox Cleaner
+
+Download [winox-cleaner.exe](https://github.com/winox-tools/uninst/releases/latest/download/winox-cleaner.exe) and run it directly. The [offline ZIP](https://github.com/winox-tools/uninst/releases/latest/download/winox-cleaner-windows-x64.zip) includes the uninst CLI. Keep both executables in the same folder after extracting.
+
+The `uninst-x86_64-pc-windows.zip` asset contains only the CLI.
+
 ## Usage
 
 ```powershell
