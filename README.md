@@ -1,6 +1,6 @@
-# uninst
+# winox-uninst
 
-CLI uninstaller and leftover cleaner for Windows. It lists installed applications the same way Uninstall Tool does (registry uninstall entries without `SystemComponent`), finds what an app leaves behind in `AppData`, `ProgramData`, `Program Files` and the registry, then moves the leftovers to a quarantine folder so they can be restored.
+Winox Cleaner and its command-line utility, `uninst`, help uninstall Windows applications and clean up leftovers. It lists installed applications the same way Uninstall Tool does (registry uninstall entries without `SystemComponent`), finds what an app leaves behind in `AppData`, `ProgramData`, `Program Files` and the registry, then moves selected leftovers to quarantine for recovery or deletes them permanently.
 
 ## Requirements
 
