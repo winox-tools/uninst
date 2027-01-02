@@ -81,8 +81,8 @@ enum Command {
         /// Minimum confidence for --all: low | medium | high
         #[arg(long, default_value = "medium")]
         min_confidence: String,
-        /// Delete permanently instead of moving to quarantine
-        #[arg(long)]
+        /// Delete files, directories and registry entries without quarantining them
+        #[arg(long, visible_alias = "permanent-all")]
         permanent: bool,
         /// Perform the cleanup (without it clean only prints the plan)
         #[arg(long)]

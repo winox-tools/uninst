@@ -186,7 +186,11 @@ pub fn clean(
 
     let mut out: Vec<CleanItem> = Vec::new();
     let mut freed: u64 = 0;
-    let mut manifest = if dry_run { Manifest::default() } else { load_manifest(&qdir) };
+    let mut manifest = if dry_run || permanent {
+        Manifest::default()
+    } else {
+        load_manifest(&qdir)
+    };
     let mut touched = false;
 
     for (idx, it) in selected.iter().enumerate() {
@@ -225,7 +229,6 @@ pub fn clean(
                         Ok(()) => {
                             ci.status = "deleted".to_string();
                             freed += it.size_bytes;
-                            touched = true;
                         }
                         Err(e) => {
                             ci.status = "failed".to_string();
@@ -261,6 +264,17 @@ pub fn clean(
                 if !registry::key_exists(&it.path) {
                     ci.status = "skipped".to_string();
                     ci.detail = "key no longer exists".to_string();
+                    out.push(ci);
+                    continue;
+                }
+                if permanent {
+                    match registry::reg_delete_key(&it.path) {
+                        Ok(()) => ci.status = "deleted".to_string(),
+                        Err(e) => {
+                            ci.status = "failed".to_string();
+                            ci.detail = e.to_string();
+                        }
+                    }
                     out.push(ci);
                     continue;
                 }
@@ -313,6 +327,7 @@ pub fn clean(
             "registry_value" => {
                 let name = it.value_name.clone().unwrap_or_default();
                 match registry::reg_delete_value(&it.path, &name) {
+                    Ok(()) if permanent => ci.status = "deleted".to_string(),
                     Ok(()) => {
                         ci.status = "removed".to_string();
                         manifest.entries.push(ManifestEntry {
